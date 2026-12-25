@@ -235,6 +235,10 @@ async function getVideoDuration(input: Buffer | string | Readable): Promise<numb
   return Math.round(parseFloat(duration));
 }
 
+function unwrapEphemeral(message?: proto.IMessage | null): proto.IMessage | null | undefined {
+  return message?.ephemeralMessage?.message ?? message;
+}
+
 export class BaileysStartupService extends ChannelStartupService {
   private messageProcessor = new BaileysMessageProcessor();
 
@@ -1324,16 +1328,17 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
+          const content = unwrapEphemeral(received?.message);
           const isMedia =
-            received?.message?.imageMessage ||
-            received?.message?.videoMessage ||
-            received?.message?.stickerMessage ||
-            received?.message?.documentMessage ||
-            received?.message?.documentWithCaptionMessage ||
-            received?.message?.ptvMessage ||
-            received?.message?.audioMessage;
+            content?.imageMessage ||
+            content?.videoMessage ||
+            content?.stickerMessage ||
+            content?.documentMessage ||
+            content?.documentWithCaptionMessage ||
+            content?.ptvMessage ||
+            content?.audioMessage;
 
-          const isVideo = received?.message?.videoMessage;
+          const isVideo = content?.videoMessage || content?.ptvMessage;
 
           if (this.localSettings.readMessages && received.key.id !== 'status@broadcast') {
             await this.client.readMessages([received.key]);
@@ -1410,7 +1415,7 @@ export class BaileysStartupService extends ChannelStartupService {
                   if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
                     this.logger.warn('Video upload is disabled. Skipping video upload.');
                   } else {
-                    const message: any = received;
+                    const message: any = { ...received, message: content };
 
                     // Verificação adicional para garantir que há conteúdo de mídia real
                     const hasRealMedia = this.hasValidMediaContent(message);
@@ -1423,7 +1428,6 @@ export class BaileysStartupService extends ChannelStartupService {
                       if (!media) {
                         this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
                       } else {
-
                         const { buffer, mediaType, fileName, size } = media;
                         const mimetype = mimeTypes.lookup(fileName).toString();
                         const fullName = join(
@@ -1463,7 +1467,7 @@ export class BaileysStartupService extends ChannelStartupService {
             if (isMedia && this.localWebhook.webhookBase64) {
               try {
                 const buffer = await downloadMediaMessage(
-                  { key: received.key, message: received?.message },
+                  { key: received.key, message: content },
                   'buffer',
                   {},
                   { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
@@ -1474,7 +1478,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 } else {
                   // retry to download media
                   const buffer = await downloadMediaMessage(
-                    { key: received.key, message: received?.message },
+                    { key: received.key, message: content },
                     'buffer',
                     {},
                     { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
@@ -2507,7 +2511,6 @@ export class BaileysStartupService extends ChannelStartupService {
                 if (!media) {
                   this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
                 } else {
-
                   const { buffer, mediaType, fileName, size } = media;
 
                   const mimetype = mimeTypes.lookup(fileName).toString();
@@ -4089,14 +4092,15 @@ export class BaileysStartupService extends ChannelStartupService {
       const m = data?.message;
       const convertToMp4 = data?.convertToMp4 ?? false;
 
-      const msg = m?.message ? m : ((await this.getMessage(m.key, true)) as proto.IWebMessageInfo);
+      const source = m?.message ? m : ((await this.getMessage(m.key, true)) as proto.IWebMessageInfo);
+      const msg = source ? { ...source } : source;
 
-      if (!msg) {
+      if (!msg?.message) {
         throw 'Message not found';
       }
 
       for (const subtype of MessageSubtype) {
-        if (msg.message[subtype]) {
+        if (msg.message[subtype]?.message) {
           msg.message = msg.message[subtype].message;
         }
       }
@@ -4903,8 +4907,9 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private prepareMessage(message: proto.IWebMessageInfo): any {
-    const contentType = getContentType(message.message);
-    const contentMsg = message?.message[contentType] as any;
+    const content = unwrapEphemeral(message.message);
+    const contentType = getContentType(content);
+    const contentMsg = content?.[contentType] as any;
 
     const messageRaw = {
       key: message.key, // Save key exactly as it comes from Baileys
@@ -4914,8 +4919,8 @@ export class BaileysStartupService extends ChannelStartupService {
           ? 'Você'
           : message?.participant || (message.key?.participant ? message.key.participant.split('@')[0] : null)),
       status: status[message.status],
-      message: this.deserializeMessageBuffers({ ...message.message }),
-      contextInfo: this.deserializeMessageBuffers(contentMsg?.contextInfo),
+      message: this.deserializeMessageBuffers({ ...content }),
+      contextInfo: this.deserializeMessageBuffers(contentMsg?.contextInfo ?? content?.messageContextInfo ?? message.message?.messageContextInfo),
       messageType: contentType || 'unknown',
       messageTimestamp: Long.isLong(message.messageTimestamp)
         ? message.messageTimestamp.toNumber()
