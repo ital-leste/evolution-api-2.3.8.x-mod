@@ -1,8 +1,8 @@
-# Evolution API 2.3.8.5 — fork com correções de status e busca
+# Evolution API 2.3.8.6 — fork com correções de status e busca
 
 Fork da [Evolution API](https://github.com/EvolutionAPI/evolution-api) **2.3.8** com cinco
 correções no envio de **status/story** (`POST /message/sendStatus/<instância>`) e o backport de
-mensagens interativas (botões, listas, PIX e carrossel). A versão 2.3.8.5 acrescenta o contrato
+mensagens interativas (botões, listas, PIX e carrossel). A versão 2.3.8.5 acrescentou o contrato
 corrigido de busca, filtros, ordenação e paginação de `chat/findMessages`.
 
 Este fork tem três camadas, separadas de propósito:
@@ -17,10 +17,14 @@ Este fork tem três camadas, separadas de propósito:
 O patch de código foi verificado com `git apply --check` sobre a tag **2.3.8** limpa do
 `evolution-foundation/evolution-api`.
 
+## Correção 2.3.8.6
+
+Backport de correções S3/Protobuf e continuidade dos webhooks (upstream #2763, #2720, #2684, #2552, #2817 e #2866). Homologação operacional pendente.
+
 ## Estrutura
 
 ```
-evolution-api-2.3.8.5/   fonte completo + Dockerfile (contexto do build)
+evolution-api-2.3.8.6/   fonte completo + Dockerfile (contexto do build)
   manager/dist/          painel web (build do upstream, servido em /manager)
 patches/                 diff único de código + patch de hardening
 .github/workflows/       build (main) e release (tag) no GHCR
@@ -76,32 +80,32 @@ obter o `libsignal` fixado no lockfile sem chave SSH. A opção npm
 `npm ci`; o lockfile permanece inalterado.
 
 ```bash
-cd evolution-api-2.3.8.5
-docker build -t evolution-api:2.3.8.5 .
+cd evolution-api-2.3.8.6
+docker build -t evolution-api:2.3.8.6 .
 ```
 
 O build consome ~4 GB de RAM. Em host pequeno, limite:
 
 ```bash
 docker build --memory=4g --memory-swap=4g --cpu-quota=250000 \
-  -t evolution-api:2.3.8.5 .
+  -t evolution-api:2.3.8.6 .
 ```
 
 ## Imagem no GHCR
 
 O workflow `.github/workflows/imagem.yml` publica em
-`ghcr.io/apenasumze/evolution-api-2.3.8.x-mod`:
+`ghcr.io/ital-leste/evolution-api-2.3.8.x-mod`:
 
 As tags numéricas ficam disponíveis após a execução do workflow de release. Uma imagem
 construída na VPS pode existir apenas no Docker local até essa publicação.
 
 ```bash
-docker pull ghcr.io/apenasumze/evolution-api-2.3.8.x-mod:2.3.8.5
+docker pull ghcr.io/ital-leste/evolution-api-2.3.8.x-mod:2.3.8.6
 # ou pela tag do commit:
-docker pull ghcr.io/apenasumze/evolution-api-2.3.8.x-mod:sha-<commit>
+docker pull ghcr.io/ital-leste/evolution-api-2.3.8.x-mod:sha-<commit>
 ```
 
-O build da `main` publica `main` e `sha-<commit>`; a tag de versão (`2.3.8.5`, `v2.3.8.5`) só é
+O build da `main` publica `main` e `sha-<commit>`; a tag de versão (`2.3.8.6`, `v2.3.8.6`) só é
 escrita pelo workflow de release, para não mudar debaixo de quem já consome.
 
 ## Release
@@ -114,8 +118,8 @@ Tag `vX.Y.Z.W` dispara `.github/workflows/release.yml`:
 3. cria o GitHub Release com `evolution-api-X.Y.Z.W-image.tar.gz` e o `.sha256`.
 
 ```bash
-git tag -a v2.3.8.5 -m "Evolution API 2.3.8.5"
-git push origin v2.3.8.5
+git tag -a v2.3.8.6 -m "Evolution API 2.3.8.6"
+git push origin v2.3.8.6
 ```
 
 O build da `main` continua no `imagem.yml`; o `release.yml` cuida só de tags. Para reexecutar um
@@ -144,7 +148,7 @@ só neste fork. O teste fica em `tests/interactive.test.ts` e roda com `npx tsx 
 ## Deploy
 
 ```bash
-docker service update --detach --image <imagem>:2.3.8.5 \
+docker service update --detach --image <imagem>:2.3.8.6 \
   --update-order stop-first --update-monitor 60s <serviço>
 ```
 
@@ -190,6 +194,6 @@ O `.env.example` da base lista todas as variáveis disponíveis.
 ## Licença e créditos
 
 Base: [Evolution API](https://github.com/EvolutionAPI/evolution-api), Apache License 2.0 — ver
-[`evolution-api-2.3.8.5/LICENSE`](evolution-api-2.3.8.5/LICENSE) e
-[`NOTICE`](evolution-api-2.3.8.5/NOTICE). Os patches em `patches/` são modificações deste fork,
+[`evolution-api-2.3.8.6/LICENSE`](evolution-api-2.3.8.6/LICENSE) e
+[`NOTICE`](evolution-api-2.3.8.6/NOTICE). Os patches em `patches/` são modificações deste fork,
 distribuídas sob a mesma licença.

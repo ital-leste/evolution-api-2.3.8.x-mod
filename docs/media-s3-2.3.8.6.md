@@ -1,0 +1,5 @@
+# Homologação 2.3.8.6 — mídia S3
+
+Backport restrito aos problemas de mídia: [#2763](https://github.com/evolution-foundation/evolution-api/pull/2763), [#2720](https://github.com/evolution-foundation/evolution-api/pull/2720), [#2684](https://github.com/evolution-foundation/evolution-api/pull/2684), [#2552](https://github.com/evolution-foundation/evolution-api/pull/2552), [#2817](https://github.com/evolution-foundation/evolution-api/pull/2817), [#2866](https://github.com/evolution-foundation/evolution-api/pull/2866). Preserva dependências e contratos.
+
+Executar npm test e npm run build após instalação e geração Prisma. Em VPS isolada, desativar sweeper durante os ensaios: imagem, áudio, vídeo, documento com/sem legenda, sticker, status, fromMe, mídia temporária, S3 desabilitado, SAVE_VIDEO=false, falha MinIO e lote múltiplo. Verificar Message, Media, objeto, SHA-256, webhook e Chatwoot. Registrar três repetições por cenário. Não promover sem evidências. Nenhum teste integrado foi executado nesta preparação.
