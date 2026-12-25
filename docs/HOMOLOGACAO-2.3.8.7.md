@@ -18,7 +18,7 @@ Chatwoot 4.19.0: PATCH de status exige API inbox; veja app/controllers/api/v1/ac
 - Fazer backup de configuração e bancos, inventariar imagem/digest atual, service spec, estado do sweeper e volumes. Não remover nem recriar volumes ou alterar versão do MinIO.
 - Em clone separado, git fetch origin; git checkout homolog; git pull --ff-only origin homolog; git rev-parse HEAD; comparar SHA entregue.
 - docker build --pull -t evolution-api:2.3.8.7-homolog-$(git rev-parse --short HEAD) evolution-api-2.3.8.7
-- Dockerfile executa geração Prisma, npm test e npm run build. Guardar log completo. Se Swarm requer registro, usar registry de homologação autorizado e SHA imutável, ou solicitar autorização antes de publicar. Não usar tag main/versionada. Não modificar stack de produção.
+- Conferir docker image inspect da tag local: Config.Labels.version e org.opencontainers.image.version devem indicar 2.3.8.7. Dockerfile executa geração Prisma, npm test e npm run build. Guardar log completo. Se Swarm requer registro, usar registry de homologação autorizado e SHA imutável, ou solicitar autorização antes de publicar. Não usar tag main/versionada. Não modificar stack de produção.
 - Em EasyPanel de homologação usar os mesmos parâmetros, dados isolados, S3 habilitado e zeroDowntime=false. Verificar /health ou endpoint raiz, conexão WA, Chatwoot e logs. Se não há ambiente separado, parar e pedir autorização para janela/rollback.
 
 ## G1 — matriz real de ensaios (duas instâncias/inboxes e contas se possível)

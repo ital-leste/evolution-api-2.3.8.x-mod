@@ -39,6 +39,8 @@ RUN npm run build
 
 FROM node:24-alpine AS final
 
+LABEL version="2.3.8.7" org.opencontainers.image.version="2.3.8.7"
+
 RUN apk update && \
     apk add tzdata ffmpeg bash openssl
 

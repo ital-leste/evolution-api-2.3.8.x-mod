@@ -935,6 +935,8 @@ export class ChatwootService {
   ) {
     const provider = await this.getProvider(instance);
     if (!provider) return null;
+    const accountId = Number(provider.accountId);
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) return null;
     const client = new ChatwootClient({
       config: { basePath: provider.url, with_credentials: true, credentials: 'include', token: provider.token },
     });
@@ -943,7 +945,7 @@ export class ChatwootService {
     const sourceReplyId = quotedMsg?.chatwootMessageId || null;
 
     const message = await client.messages.create({
-      accountId: provider.accountId,
+      accountId,
       conversationId: conversationId,
       data: {
         content: content,
