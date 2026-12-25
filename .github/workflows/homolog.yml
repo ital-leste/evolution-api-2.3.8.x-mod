@@ -1,0 +1,19 @@
+name: homolog-build
+on:
+  push:
+    branches: [homolog]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/homolog'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Conferir versão
+        run: |
+          test "$(node -p "require('./evolution-api-2.3.8.7/package.json').version")" = 2.3.8.7
+          test "$(node -p "require('./evolution-api-2.3.8.7/package-lock.json').version")" = 2.3.8.7
+      - name: Build (npm test e npm run build no Dockerfile)
+        run: docker build -t evolution-api:homolog-${GITHUB_SHA} evolution-api-2.3.8.7

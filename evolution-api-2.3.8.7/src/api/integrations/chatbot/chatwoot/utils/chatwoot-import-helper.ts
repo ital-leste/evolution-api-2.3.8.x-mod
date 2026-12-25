@@ -273,7 +273,7 @@ class ChatwootImport {
           // inserting messages in chatwoot db
           let sqlInsertMsg = `INSERT INTO messages
             (content, processed_message_content, account_id, inbox_id, conversation_id, message_type, private, content_type,
-            sender_type, sender_id, source_id, created_at, updated_at) VALUES `;
+            content_attributes, sender_type, sender_id, source_id, created_at, updated_at) VALUES `;
           const bindInsertMsg = [provider.accountId, inbox.id];
 
           messagesByPhoneNumber.forEach((messages: any[], phoneNumber: string) => {
@@ -300,7 +300,10 @@ class ChatwootImport {
               const bindConversationId = `$${bindInsertMsg.length}`;
 
               bindInsertMsg.push(message.key.fromMe ? '1' : '0');
-              const bindMessageType = `$${bindInsertMsg.length}`;
+              const bindMessageType = `${bindInsertMsg.length}`;
+
+              bindInsertMsg.push(JSON.stringify(message.key.fromMe && !message.chatwootMessageId ? { external_echo: true } : {}));
+              const bindContentAttributes = `${bindInsertMsg.length}`;
 
               bindInsertMsg.push(message.key.fromMe ? chatwootUser.user_type : 'Contact');
               const bindSenderType = `$${bindInsertMsg.length}`;
@@ -315,7 +318,7 @@ class ChatwootImport {
               const bindmessageTimestamp = `$${bindInsertMsg.length}`;
 
               sqlInsertMsg += `(${bindContent}, ${bindContent}, $1, $2, ${bindConversationId}, ${bindMessageType}, FALSE, 0,
-                  ${bindSenderType},${bindSenderId},${bindSourceId}, to_timestamp(${bindmessageTimestamp}), to_timestamp(${bindmessageTimestamp})),`;
+                  ${bindContentAttributes},${bindSenderType},${bindSenderId},${bindSourceId}, to_timestamp(${bindmessageTimestamp}), to_timestamp(${bindmessageTimestamp})),`;
             });
           });
           if (bindInsertMsg.length > 2) {

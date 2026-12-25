@@ -2,6 +2,7 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { Options, Quoted, SendAudioDto, SendMediaDto, SendTextDto } from '@api/dto/sendMessage.dto';
 import { ChatwootDto } from '@api/integrations/chatbot/chatwoot/dto/chatwoot.dto';
 import { postgresClient } from '@api/integrations/chatbot/chatwoot/libs/postgres.client';
+import { chatwootDeliveryStatus, echoAttributes, renderInteractive, retryUntilFound } from '../utils/chatwoot-mod-helpers';
 import { chatwootImport } from '@api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { CacheService } from '@api/services/cache.service';
@@ -932,19 +933,17 @@ export class ChatwootService {
     sourceId?: string,
     quotedMsg?: MessageModel,
   ) {
-    const client = await this.clientCw(instance);
-
-    if (!client) {
-      this.logger.warn('client not found');
-      return null;
-    }
-
+    const provider = await this.getProvider(instance);
+    if (!provider) return null;
+    const client = new ChatwootClient({
+      config: { basePath: provider.url, with_credentials: true, credentials: 'include', token: provider.token },
+    });
     const replyToIds = await this.getReplyToIds(messageBody, instance);
 
     const sourceReplyId = quotedMsg?.chatwootMessageId || null;
 
     const message = await client.messages.create({
-      accountId: this.provider.accountId,
+      accountId: provider.accountId,
       conversationId: conversationId,
       data: {
         content: content,
@@ -954,6 +953,7 @@ export class ChatwootService {
         source_id: sourceId,
         content_attributes: {
           ...replyToIds,
+          ...echoAttributes(messageType, sourceId),
         },
         source_reply_id: sourceReplyId ? sourceReplyId.toString() : null,
       },
@@ -1079,16 +1079,12 @@ export class ChatwootService {
 
     const sourceReplyId = quotedMsg?.chatwootMessageId || null;
 
+    const attributes: Record<string, unknown> = echoAttributes(messageType, sourceId);
     if (messageBody && instance) {
       const replyToIds = await this.getReplyToIds(messageBody, instance);
-
-      if (replyToIds.in_reply_to || replyToIds.in_reply_to_external_id) {
-        const content = JSON.stringify({
-          ...replyToIds,
-        });
-        data.append('content_attributes', content);
-      }
+      if (replyToIds.in_reply_to || replyToIds.in_reply_to_external_id) Object.assign(attributes, replyToIds);
     }
+    if (Object.keys(attributes).length) data.append('content_attributes', JSON.stringify(attributes));
 
     if (sourceReplyId) {
       data.append('source_reply_id', sourceReplyId.toString());
@@ -1098,12 +1094,14 @@ export class ChatwootService {
       data.append('source_id', sourceId);
     }
 
+    const provider = instance ? await this.getProvider(instance) : null;
+    if (!provider) return null;
     const config = {
       method: 'post',
       maxBodyLength: Infinity,
-      url: `${this.provider.url}/api/v1/accounts/${this.provider.accountId}/conversations/${conversationId}/messages`,
+      url: `${provider.url}/api/v1/accounts/${provider.accountId}/conversations/${conversationId}/messages`,
       headers: {
-        api_access_token: this.provider.token,
+        api_access_token: provider.token,
         ...data.getHeaders(),
       },
       data: data,
@@ -1328,6 +1326,7 @@ export class ChatwootService {
       if (
         !body?.conversation ||
         body.private ||
+        (body.event === 'message_created' && body.content_attributes?.external_echo === true) ||
         (body.event === 'message_updated' && !body.content_attributes?.deleted)
       ) {
         return { message: 'bot' };
@@ -1622,15 +1621,16 @@ export class ChatwootService {
       UPDATE "Message" 
       SET 
         "chatwootMessageId" = ${chatwootMessageIds.messageId},
-        "chatwootConversationId" = ${chatwootMessageIds.conversationId},
-        "chatwootInboxId" = ${chatwootMessageIds.inboxId},
-        "chatwootContactInboxSourceId" = ${chatwootMessageIds.contactInboxSourceId},
+        "chatwootConversationId" = ${chatwootMessageIds.conversationId ?? null},
+        "chatwootInboxId" = ${chatwootMessageIds.inboxId ?? null},
+        "chatwootContactInboxSourceId" = ${chatwootMessageIds.contactInboxSourceId ?? null},
         "chatwootIsRead" = ${chatwootMessageIds.isRead || false}
       WHERE "instanceId" = ${instance.instanceId} 
       AND "key"->>'id' = ${key.id}
     `;
 
     this.logger.verbose(`Update result: ${result} rows affected`);
+    if (!result) return 0;
 
     if (this.isImportHistoryAvailable()) {
       try {
@@ -1638,6 +1638,50 @@ export class ChatwootService {
       } catch (error) {
         this.logger.error(`Error updating Chatwoot message source ID: ${error}`);
       }
+    }
+    return result;
+  }
+
+  // Copy once; let the send finish independently while the local row becomes available.
+  public async copySentMessage(instance: InstanceDto, message: any) {
+    try {
+      const copy = await this.eventWhatsapp(Events.SEND_MESSAGE, instance, { ...message, message: { ...message.message } });
+      if (!copy?.id || !message?.key?.id) return copy;
+      const ids: ChatwootMessage = {
+        messageId: copy.id, inboxId: copy.inbox_id, conversationId: copy.conversation_id,
+      };
+      const linked = await retryUntilFound(() => this.updateChatwootMessageId(message, ids, instance).catch(error => {
+        this.logger.warn(`Could not link Chatwoot copy yet: ${error}`);
+        return 0;
+      }));
+      if (!linked) this.logger.warn(`Chatwoot link not found for ${message.key.id}`);
+      return copy;
+    } catch (error) {
+      this.logger.warn(`Could not copy/link sent message: ${error}`);
+    }
+  }
+
+  public async updateMessageStatus(instance: InstanceDto, keyId: string, whatsappStatus: string, error?: string) {
+    const status = chatwootDeliveryStatus(whatsappStatus);
+    if (!status || !keyId || !instance.instanceId) return;
+    try {
+      const message = await retryUntilFound(async () => {
+        const stored = await this.getMessageByKeyId(instance, keyId);
+        return stored?.chatwootMessageId && stored?.chatwootConversationId ? stored : null;
+      });
+      if (!message) return;
+      const provider = await this.getProvider(instance);
+      if (!provider) return;
+      await chatwootRequest(
+        { basePath: provider.url, with_credentials: true, credentials: 'include', token: provider.token },
+        {
+          method: 'PATCH',
+          url: `/api/v1/accounts/${provider.accountId}/conversations/${message.chatwootConversationId}/messages/${message.chatwootMessageId}`,
+          body: { status, ...(status === 'failed' && error ? { external_error: String(error).slice(0, 250) } : {}) },
+        },
+      );
+    } catch (error) {
+      this.logger.warn(`Could not pass ${status} for ${keyId} to Chatwoot: ${error}`);
     }
   }
 
@@ -1661,7 +1705,7 @@ export class ChatwootService {
     let inReplyToExternalId = null;
 
     if (msg) {
-      inReplyToExternalId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId ?? msg.contextInfo?.stanzaId;
+      inReplyToExternalId = msg.contextInfo?.stanzaId ?? msg.message?.contextInfo?.stanzaId ?? msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
       if (inReplyToExternalId) {
         const message = await this.getMessageByKeyId(instance, inReplyToExternalId);
         if (message?.chatwootMessageId) {
@@ -1717,9 +1761,6 @@ export class ChatwootService {
     return result;
   }
 
-  private isInteractiveButtonMessage(messageType: string, message: any) {
-    return messageType === 'interactiveMessage' && message.interactiveMessage?.nativeFlowMessage?.buttons?.length > 0;
-  }
 
   private getAdsMessage(msg: any) {
     interface AdsMessage {
@@ -1940,6 +1981,9 @@ export class ChatwootService {
   }
 
   public getConversationMessage(msg: any) {
+    const rendered = renderInteractive(msg);
+    if (rendered) return rendered;
+    if (!msg) return undefined;
     const types = this.getTypeMessage(msg);
 
     const messageContent = this.getMessageContent(types);
@@ -2031,17 +2075,16 @@ export class ChatwootService {
               chatwootMessageId: {
                 not: null,
               },
+              instanceId: waInstance.instanceId,
             },
           });
 
-        const isMedia = this.isMediaMessage(body.message);
+        const isMedia = this.isMediaMessage(body.message) && !renderInteractive(body.message);
 
         const adsMessage = this.getAdsMessage(body);
 
         const reactionMessage = this.getReactionMessage(body.message);
-        const isInteractiveButtonMessage = this.isInteractiveButtonMessage(body.messageType, body.message);
-
-        if (!bodyMessage && !isMedia && !reactionMessage && !isInteractiveButtonMessage) {
+        if (!bodyMessage && !isMedia && !reactionMessage) {
           this.logger.warn('no body message found');
           return;
         }
@@ -2161,54 +2204,12 @@ export class ChatwootService {
               this.logger.warn('message not sent');
               return;
             }
+            return send;
           }
 
           return;
         }
 
-        if (isInteractiveButtonMessage) {
-          const buttons = body.message.interactiveMessage.nativeFlowMessage.buttons;
-          this.logger.info('is Interactive Button Message: ' + JSON.stringify(buttons));
-
-          for (const button of buttons) {
-            const buttonParams = JSON.parse(button.buttonParamsJson);
-            const paymentSettings = buttonParams.payment_settings;
-
-            if (button.name === 'payment_info' && paymentSettings[0].type === 'pix_static_code') {
-              const pixSettings = paymentSettings[0].pix_static_code;
-              const pixKeyType = (() => {
-                switch (pixSettings.key_type) {
-                  case 'EVP':
-                    return 'Chave Aleatória';
-                  case 'EMAIL':
-                    return 'E-mail';
-                  case 'PHONE':
-                    return 'Telefone';
-                  default:
-                    return pixSettings.key_type;
-                }
-              })();
-              const pixKey = pixSettings.key_type === 'PHONE' ? pixSettings.key.replace('+55', '') : pixSettings.key;
-              const content = `*${pixSettings.merchant_name}*\nChave PIX: ${pixKey} (${pixKeyType})`;
-
-              const send = await this.createMessage(
-                instance,
-                getConversation,
-                content,
-                messageType,
-                false,
-                [],
-                body,
-                'WAID:' + body.key.id,
-                quotedMsg,
-              );
-              if (!send) this.logger.warn('message not sent');
-            } else {
-              this.logger.warn('Interactive Button Message not mapped');
-            }
-          }
-          return;
-        }
 
         const isAdsMessage = (adsMessage && adsMessage.title) || adsMessage.body || adsMessage.thumbnailUrl;
         if (isAdsMessage) {

@@ -94,7 +94,7 @@ import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
-import { status } from '@utils/renderStatus';
+import { getMessageUpdateStatus, status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
@@ -1608,7 +1608,10 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
         }
 
-        if (status[update.status] === 'READ' && key.fromMe) {
+        const mappedStatus = getMessageUpdateStatus(update);
+        if (mappedStatus === undefined && update.message === undefined && !update.pollUpdates) continue;
+
+        if (mappedStatus === 'READ' && key.fromMe) {
           if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
             this.chatwootService.eventWhatsapp(
               'messages.read',
@@ -1616,6 +1619,13 @@ export class BaileysStartupService extends ChannelStartupService {
               { key: key },
             );
           }
+        }
+
+        if (key.fromMe && key.remoteJid !== 'status@broadcast' && mappedStatus !== undefined &&
+          this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+          void this.chatwootService.updateMessageStatus(
+            { instanceName: this.instance.name, instanceId: this.instanceId }, key.id, mappedStatus,
+          );
         }
 
         if (key.remoteJid !== 'status@broadcast' && key.id !== undefined) {
@@ -1637,7 +1647,7 @@ export class BaileysStartupService extends ChannelStartupService {
             remoteJid: key?.remoteJid,
             fromMe: key.fromMe,
             participant: key?.participant,
-            status: status[update.status] ?? 'SERVER_ACK',
+            ...(mappedStatus !== undefined && { status: mappedStatus }),
             pollUpdates,
             instanceId: this.instanceId,
           };
@@ -1677,8 +1687,7 @@ export class BaileysStartupService extends ChannelStartupService {
           if (update.message === null && update.status === undefined) {
             this.sendDataWebhook(Events.MESSAGES_DELETE, { ...key, status: 'DELETED' });
 
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE)
-              await this.prismaRepository.messageUpdate.create({ data: message });
+            // Revocation is not a delivery acknowledgement.
 
             if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
@@ -1691,7 +1700,7 @@ export class BaileysStartupService extends ChannelStartupService {
             continue;
           }
 
-          if (findMessage && update.status !== undefined && status[update.status] !== findMessage.status) {
+          if (findMessage && mappedStatus !== undefined && mappedStatus !== findMessage.status) {
             if (!key.fromMe && key.remoteJid) {
               readChatToUpdate[key.remoteJid] = true;
 
@@ -1703,7 +1712,7 @@ export class BaileysStartupService extends ChannelStartupService {
               const cachedTimestamp = await this.baileysCache.get(messageKey);
 
               if (!cachedTimestamp) {
-                if (status[update.status] === status[4]) {
+                if (mappedStatus === 'READ') {
                   this.logger.log(`Update as read in message.update ${remoteJid} - ${timestamp}`);
                   await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
                   await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
@@ -1711,7 +1720,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
                 await this.prismaRepository.message.update({
                   where: { id: findMessage.id },
-                  data: { status: status[update.status] },
+                  data: { status: mappedStatus },
                 });
               } else {
                 this.logger.info(
@@ -1721,9 +1730,11 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+          if (mappedStatus !== undefined || update.message || update.pollUpdates) {
+            this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+          }
 
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
+          if (mappedStatus !== undefined && this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
             // eslint-disable-next-line @typescript-eslint/no-unused-vars
             const { message: _msg, ...messageData } = message;
             await this.prismaRepository.messageUpdate.create({ data: messageData });
@@ -2472,8 +2483,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const isVideo = messageSent?.message?.videoMessage;
 
       if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled && !isIntegration) {
-        this.chatwootService.eventWhatsapp(
-          Events.SEND_MESSAGE,
+        void this.chatwootService.copySentMessage(
           { instanceName: this.instance.name, instanceId: this.instanceId },
           messageRaw,
         );
@@ -4934,6 +4944,10 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (messageRaw.message.extendedTextMessage) {
+      const { stanzaId, quotedMessage } = messageRaw.message.extendedTextMessage.contextInfo ?? {};
+      if (stanzaId) {
+        messageRaw.contextInfo = { ...messageRaw.contextInfo, stanzaId, ...(quotedMessage && { quotedMessage }) };
+      }
       messageRaw.messageType = 'conversation';
       messageRaw.message.conversation = messageRaw.message.extendedTextMessage.text;
       delete messageRaw.message.extendedTextMessage;

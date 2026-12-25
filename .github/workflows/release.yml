@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag existente (ex.: v2.3.8.5)"
+        description: "Tag existente (ex.: v2.3.8.7)"
         required: true
       dry_run:
         description: "Só validar e buildar, sem criar o Release"
