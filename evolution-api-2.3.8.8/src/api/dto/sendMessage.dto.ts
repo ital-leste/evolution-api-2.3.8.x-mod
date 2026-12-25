@@ -82,6 +82,7 @@ export class SendMediaDto extends Metadata {
   fileName?: string;
   // url or base64
   media: string;
+  viewOnce?: boolean;
 }
 
 export class SendPtvDto extends Metadata {
